@@ -10,14 +10,15 @@ const DEFAULTS = {
   prevLabel: 'W'
 };
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({
-    '&': '&',
-    '<': '<',
-    '>': '>',
-    '"': '"',
-    "'": "'"
-  })[c]);
+function renderBindings(el, prevLabel, nextLabel) {
+  // Built with DOM nodes, so any key label (even '<' or '&') shows literally.
+  el.textContent = '';
+  const kbd = (label) => {
+    const k = document.createElement('kbd');
+    k.textContent = String(label);
+    return k;
+  };
+  el.append('Up: ', kbd(prevLabel), '\u00a0\u00a0 Down: ', kbd(nextLabel));
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -33,8 +34,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   controllerEl.checked = s.controllerEnabled;
   advanceEl.checked = s.autoAdvance;
   themeEl.value = s.controllerTheme || 'auto';
-  bindingsEl.innerHTML =
-    `Up: <kbd>${escapeHtml(s.prevLabel)}</kbd> &nbsp; Down: <kbd>${escapeHtml(s.nextLabel)}</kbd>`;
+  renderBindings(bindingsEl, s.prevLabel, s.nextLabel);
 
   enabledEl.addEventListener('change', async () => {
     await chrome.storage.sync.set({ enabled: enabledEl.checked });
@@ -49,6 +49,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     await chrome.storage.sync.set({ controllerTheme: themeEl.value });
   });
 
+  // Keep the summary current if keys are rebound in the options page meanwhile.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'sync') return;
+    if (changes.prevLabel || changes.nextLabel) {
+      chrome.storage.sync.get(['prevLabel', 'nextLabel']).then((v) => {
+        renderBindings(bindingsEl, v.prevLabel || DEFAULTS.prevLabel, v.nextLabel || DEFAULTS.nextLabel);
+      });
+    }
+  });
+
   document.getElementById('openOptions').addEventListener('click', async () => {
     await chrome.runtime.openOptionsPage();
   });
@@ -57,6 +67,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // chrome:// URLs can't be opened via tabs.create in all builds -- try, else instruct.
     try {
       await chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+      window.close();
     } catch (err) {
       bindingsEl.textContent = 'Open chrome://extensions/shortcuts manually to set media keys.';
     }

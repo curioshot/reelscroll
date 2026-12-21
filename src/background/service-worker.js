@@ -7,6 +7,8 @@ const DEFAULT_SETTINGS = {
   playbackRate: 1,
   controllerMini: false,
   controllerPos: null,
+  controllerAnchor: 'bottom-center',
+  controllerTheme: 'auto',
   smooth: true,
   cooldownMs: 800,
   nextKey: 'KeyS',
@@ -17,7 +19,9 @@ const DEFAULT_SETTINGS = {
 };
 
 chrome.runtime.onInstalled.addListener(async (details) => {
-  if (details.reason === 'install') {
+  // Fill in missing keys on install AND update, so new settings get defaults
+  // without touching anything the user already chose.
+  if (details.reason === 'install' || details.reason === 'update') {
     const current = await chrome.storage.sync.get(null);
     const missing = {};
     for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
@@ -67,7 +71,11 @@ function saveVideo(url, done) {
   if (!/\.mp4$/i.test(name)) name += '.mp4';
   try {
     chrome.downloads.download({ url, filename: name, saveAs: false }, (id) => {
-      done({ ok: id != null });
+      if (chrome.runtime.lastError || id == null) {
+        done({ ok: false, error: (chrome.runtime.lastError && chrome.runtime.lastError.message) || 'download refused' });
+        return;
+      }
+      done({ ok: true, id });
     });
   } catch (err) {
     done({ ok: false, error: 'download refused' });

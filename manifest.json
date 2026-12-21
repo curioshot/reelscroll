@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ReelScroll",
   "short_name": "ReelScroll",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "Navigate Instagram Reels with custom up/down keys and keyboard media keys. Includes a floating video controller (timeline, speed, download) for any Instagram video.",
   "minimum_chrome_version": "109",
   "permissions": [

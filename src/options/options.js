@@ -15,8 +15,11 @@ const RESET_ALL = {
   ...DEFAULTS,
   controllerEnabled: true,
   autoAdvance: true,
+  playbackRate: 1,
   controllerMini: false,
-  controllerPos: null
+  controllerPos: null,
+  controllerAnchor: 'bottom-center',
+  controllerTheme: 'auto'
 };
 
 function prettyLabel(e) {
@@ -34,35 +37,57 @@ async function load() {
   return { ...DEFAULTS, ...stored };
 }
 
-function flash(msg) {
+function flash(msg, isError = false) {
   const el = document.getElementById('status');
   el.textContent = msg;
+  el.style.color = isError ? '#ff3b30' : '#34c759';
   clearTimeout(flash._t);
-  flash._t = setTimeout(() => { el.textContent = ''; }, 1500);
+  flash._t = setTimeout(() => { el.textContent = ''; }, isError ? 2500 : 1500);
 }
 
-function armCapture(btn, get, set) {
+// Only one key capture at a time; a second click cancels the running one.
+let activeCapture = null;
+
+function armCapture(btn, get, set, otherCode) {
   btn.addEventListener('click', () => {
+    if (activeCapture) {
+      const wasThis = activeCapture.btn === btn;
+      activeCapture.cancel();
+      if (wasThis) return;
+    }
+    const previousLabel = get().label;
     btn.classList.add('capturing');
     btn.textContent = 'Press a key… (Esc cancels)';
+    const finish = () => {
+      btn.classList.remove('capturing');
+      window.removeEventListener('keydown', handler, true);
+      activeCapture = null;
+    };
+    const cancel = () => {
+      btn.textContent = previousLabel;
+      finish();
+    };
     const handler = async (e) => {
       e.preventDefault();
       e.stopPropagation();
       if (e.code === 'Escape') {
-        btn.classList.remove('capturing');
-        btn.textContent = get().label;
-        window.removeEventListener('keydown', handler, true);
+        cancel();
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return; // keep pure keys, modifiers reserved
+      if (['ShiftLeft', 'ShiftRight', 'Tab', 'Enter', 'NumpadEnter'].includes(e.code) || !e.code) return;
       const code = e.code;
+      if (code === otherCode()) {
+        flash('That key is already used for the other direction', true);
+        return;
+      }
       const label = prettyLabel(e);
-      await chrome.storage.sync.set(set(code, label));
+      finish();
       btn.textContent = label;
-      btn.classList.remove('capturing');
-      window.removeEventListener('keydown', handler, true);
+      await chrome.storage.sync.set(set(code, label));
       flash('Saved ✓');
     };
+    activeCapture = { btn, cancel };
     window.addEventListener('keydown', handler, true);
   });
 }
@@ -97,13 +122,24 @@ document.addEventListener('DOMContentLoaded', async () => {
   cooldown.addEventListener('input', () => { cooldownVal.textContent = `${cooldown.value} ms`; });
   cooldown.addEventListener('change', () => save({ cooldownMs: Number(cooldown.value) }));
 
+  // Live copy of the bound codes, for the duplicate-key check.
+  const codes = { prev: s.prevKey, next: s.nextKey };
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'sync') return;
+    if (changes.prevKey) codes.prev = changes.prevKey.newValue || DEFAULTS.prevKey;
+    if (changes.nextKey) codes.next = changes.nextKey.newValue || DEFAULTS.nextKey;
+  });
+
   armCapture(prevBtn, () => ({ label: prevBtn.textContent }),
-    (code, label) => ({ prevKey: code, prevLabel: label }));
+    (code, label) => ({ prevKey: code, prevLabel: label }), () => codes.next);
   armCapture(nextBtn, () => ({ label: nextBtn.textContent }),
-    (code, label) => ({ nextKey: code, nextLabel: label }));
+    (code, label) => ({ nextKey: code, nextLabel: label }), () => codes.prev);
 
   document.getElementById('reset').addEventListener('click', async () => {
+    if (activeCapture) activeCapture.cancel();
     await chrome.storage.sync.set(RESET_ALL);
+    codes.prev = DEFAULTS.prevKey;
+    codes.next = DEFAULTS.nextKey;
     prevBtn.textContent = DEFAULTS.prevLabel;
     nextBtn.textContent = DEFAULTS.nextLabel;
     enabled.checked = DEFAULTS.enabled;

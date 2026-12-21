@@ -34,7 +34,7 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'sync') return;
     for (const [k, { newValue }] of Object.entries(changes)) {
-      if (k in settings) settings[k] = newValue;
+      if (k in DEFAULTS) settings[k] = newValue === undefined ? DEFAULTS[k] : newValue;
     }
   });
 
@@ -56,27 +56,6 @@
     if (el.isContentEditable) return true;
     const tag = (el.tagName || '').toLowerCase();
     return tag === 'input' || tag === 'textarea' || tag === 'select';
-  }
-
-  function isNestedScrollable(el) {
-    // Only let SMALL scrollable panes (comments sheet, dialogs) scroll natively.
-    // The main Reels feed scroller is ~viewport height — that one we WANT to hijack.
-    let node = el instanceof HTMLElement ? el : el?.parentElement;
-    while (node && node !== document.body && node !== document.documentElement) {
-      if (node instanceof HTMLElement) {
-        const style = getComputedStyle(node);
-        const overflowY = style.overflowY;
-        if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight + 8) {
-          // Small pane => nested (don't hijack). Full-height => main feed (hijack).
-          if (node.clientHeight < window.innerHeight * 0.7) return true;
-          // Large container => keep walking: it may contain a small pane deeper down,
-          // but we already checked from the inside out, so this IS the feed scroller.
-          return false;
-        }
-      }
-      node = node.parentElement;
-    }
-    return false;
   }
 
   function collectCandidates() {
@@ -134,8 +113,11 @@
   }
 
   function scheduleRescan() {
-    clearTimeout(rescanTimer);
+    // Throttle, not debounce: IG mutates the DOM non-stop while a reel plays,
+    // and a timer that restarts on every mutation would never fire.
+    if (rescanTimer) return;
     rescanTimer = setTimeout(() => {
+      rescanTimer = 0;
       requestAnimationFrame(refreshCandidates);
     }, 300);
   }
@@ -226,14 +208,17 @@
     if (candidates.length <= 1) {
       // Single-reel page (/reel/<id>/), DOM not ready, or virtualized feed:
       // fall back to a viewport scroll in the requested direction.
-      return viewportNudge(idx >= currentIndex, source);
+      return viewportNudge(idx > currentIndex, source);
     }
 
     const clamped = Math.max(0, Math.min(candidates.length - 1, idx));
 
     if (clamped === currentIndex) {
-      // Already at edge — feedback only, and don't burn the cooldown.
-      showToast(clamped === 0 ? '▲ top' : '▼ end');
+      // At the first/last *rendered* reel. Going down, IG usually just hasn't
+      // rendered the next one yet: nudge the feed so it loads. At the top,
+      // there is nothing above — feedback only, without burning the cooldown.
+      if (idx > currentIndex) return viewportNudge(true, source);
+      showToast('▲ top');
       return true;
     }
 
@@ -282,6 +267,7 @@
 
   function onKeyDown(e) {
     if (!isActive()) return;
+    if (typeof e.code !== 'string' || e.isComposing) return;
     if (fromController(e.target)) return;
     if (e.repeat && !canNavigate()) return;
     if (isEditable(e.target)) return;
@@ -315,7 +301,7 @@
     } else if (message.type === 'REELS_PING') {
       sendResponse({ ok: true, active: isActive(), count: candidates.length, index: currentIndex, url: location.href });
     }
-    return true;
+    // All responses above are synchronous: no need to keep the channel open.
   });
 
   function initObservers() {
